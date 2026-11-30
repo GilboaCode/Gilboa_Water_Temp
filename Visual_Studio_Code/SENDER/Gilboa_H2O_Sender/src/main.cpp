@@ -1,3 +1,13 @@
+// Sender - v1.4.02
+//  * Added "P" packet to indicate start of 1-wire setup, sent before powering up the 1-wire board. 
+//  This allows the Receiver to know that the Sender is attempting to set up the 1-wire board.
+//  * Added a printout of the reason a reset occured when a wake up is expected.
+//  If a 0 is detected on a wake up then the esp_reset_reason() function is called to determine the 
+//  reason for the reset. The reason is added to the Telegram /Trace output.
+//  esp_reset_reason():
+//  1=POWERON, 3=SW, 4=LEGACY_WDT, 5=DEEPSLEEP, 6=SDIO, 7=TG0WDT, 8=TG1WDT, 9=RTCWDT
+//  10=INTRUSION, 11=TGWDT_CPU, 12=SW_CPU_RESET, 13=RTCWDT_CPU, 14=EXT_CPU, 15=VBAT, 16=BROWNOUT
+
 // Sender - v1.4.01
 //  * Added variable, WiFiReady to show that the WiFi is initialized.
 //  * Added a variable to denote how the Sender has started, wakeUpMethod:
@@ -77,7 +87,7 @@
 // ONLY enter sleep AFTER all readings have been sent
 //
 
-#define sender_version "v1.4.01"
+#define sender_version "v1.4.02"
 
 #include <RadioLib.h>
 #include <SPI.h>
@@ -178,6 +188,7 @@ RTC_DATA_ATTR bool    vars_initialized = false;
 bool inSleepMode = false;
 bool justWokeUp = true;
 int wakeUpMethod = 0 ; //Wake up method
+int resetMethod = 0; //Reset method
 unsigned long elapsedSeconds;
 
 bool one_wire_setup_complete = false; // 1st pass flag for 1-wire setup
@@ -313,6 +324,9 @@ void sendDataPacket(){
   String sendPacket = "D," + String(batteryV, 2) + "," + String(sender_version) + "," + String(SLEEP_MINUTES) 
           + "," + String(aux_sleep_minutes) + "," + String(OLED_flag_from_receiver) + "," + String(debug_flag_from_receiver)
           + "," + String(Sender_temp_farenheit, 1) + "," + String (wakeUpMethod);
+  if (wakeUpMethod == 0) {
+    sendPacket += "/" + String(resetMethod);
+  }
   sendPacket.toUpperCase();
   if (LORA_fail_flag == false){
     int state = LoRa.transmit(sendPacket);
@@ -332,6 +346,18 @@ void sendCpacket() {
   Serial.println(sendPacket);
   } else {
   Serial.printf("TX failed on C packet (error: %d)\n", state);
+  }
+  delay(delayBetweenPackets); // Short delay between packets
+}
+
+// Send "P" packet so the Receiver can send it's variables
+void sendPpacket() {
+  String sendPacket =  "P"; // Complete packet indicator;
+  int state = LoRa.transmit(sendPacket);
+  if (state == RADIOLIB_ERR_NONE) {
+  Serial.println(sendPacket);
+  } else {
+  Serial.printf("TX failed on P packet (error: %d)\n", state);
   }
   delay(delayBetweenPackets); // Short delay between packets
 }
@@ -562,6 +588,8 @@ void exitSleep() {
 
   esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
   wakeUpMethod = wakeup_reason; // Store the wake-up reason for later use
+  esp_reset_reason_t reason = esp_reset_reason();
+  resetMethod = reason; // Store the reset reason for later use
 
   switch (wakeup_reason) {
     case ESP_SLEEP_WAKEUP_EXT0:
@@ -627,6 +655,7 @@ if (!WiFi.softAP(ssid, password)) {
 
 // Initialize the 1-Wire board and check for connected devices, count and identify them.
 void one_wire_setup() {
+  sendPpacket(); // Send "P" packet to indicate start of 1-wire setup
   one_wire_fail_flag = false; // Reset the fail flag before attempting setup
   ds2484_power_on();
 
@@ -749,7 +778,10 @@ void loop() {
       case ESP_SLEEP_WAKEUP_TIMER: //Wake-up caused by a timer expiration.
         break;
       case ESP_SLEEP_WAKEUP_UNDEFINED : //Reset was not caused by exit from deep sleep (boot). 
-        break;
+        if (resetMethod == ESP_RST_POWERON) {
+          break;
+        }
+        enterSleep(); // If reset was not caused by power-on, enter sleep mode
       default:
         // enterSleep;       // Commented out for debug of problem of Gilboa sending D commands 4 seconds after last D command
         break;

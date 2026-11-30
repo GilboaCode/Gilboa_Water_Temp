@@ -1,3 +1,7 @@
+// Receiver -- v1.4.02
+//  * Added reception of Sender one-wire power up (P).
+//  * Changed Telegram Trace text of "Send" to "Snd" and "Read" to "Rd" to reduce line lenght.
+
 // Receiver -- v1.4.01
 //  * Added cause of Sender wake up to the D command coming from the Sender
 //  * Replaced the defauts (testing) POST address with "https://httpbin.org/post".
@@ -155,7 +159,7 @@
 // • All temperatures show correctly (including Air Temp)
 // • Perfect working temperature vs depth graph
 
-#define receiver_version "v1.4.01"
+#define receiver_version "v1.4.02"
 
 #include <RadioLib.h>
 #include <SPI.h>
@@ -2338,7 +2342,7 @@ void LoRaTask(void *pvParameters)
 
 
       if (strcmp(packet.text, "C") == 0){
-        trace("Read: C"); // record trace event
+        trace("Rd: C"); // record trace event
         Serial.println("Sender Packets Complete");
         for (int i = 0; i < 14; i++) {
           temperatureDetectedHistory[i] = temperatureDetected[i];
@@ -2356,7 +2360,7 @@ void LoRaTask(void *pvParameters)
         sendPacket +=  String(SenderOTAEnableFlag ? 1 : 0);
         sendPacket.toUpperCase();
 
-        trace("Send: " + sendPacket); // record trace event
+        trace("Snd: " + sendPacket); // record trace event
         delay(delayTimeBeforeVPacket); // Small delay before sending to avoid collision
 
         int state = LoRa.transmit(sendPacket);
@@ -2396,7 +2400,7 @@ void ProcessTask(void *pvParameters){
       // T = Temperature packet, D = Data packet, C = Complete packet
       String command= newPacket.substring (0,1);
       char cm= command.charAt(0);
-      if (cm=='T' || cm=='D' || cm == 'W' || cm == 'H') {
+      if (cm=='T' || cm=='D' || cm == 'W' || cm == 'H'|| cm == 'P') {
         int c1 = newPacket.indexOf(',');
         int c2 = newPacket.indexOf(',', c1 + 1);
         int c3 = newPacket.indexOf(',', c2 + 1);
@@ -2411,7 +2415,7 @@ void ProcessTask(void *pvParameters){
         //Serial.printf("Received packet:  cm='%c'\n",  cm);
         //Serial.printf("Full packet: %s\n", packet.c_str());
         if (cm == 'T') {
-          //trace("T input");
+          // trace("Rd: " + newPacket); // record trace event
           // Serial.println("Temperature Packet");
           // Temperature packet: T,ROM address,temperature
           String rom = newPacket.substring(c1 + 1, c2);
@@ -2441,7 +2445,7 @@ void ProcessTask(void *pvParameters){
           clearTCFaultFlag () ; // Clear the TC fault flag
         }
         if (cm == 'D') {
-          trace("Read: " + newPacket); // record trace event
+          trace("Rd: " + newPacket); // record trace event
           updateTime("Update"); 
           Serial.println("Data Packet Received");
           //Serial.printf("c1=%d, c2=%d, c3=%d, c4=%d, c5=%d, c6=%d, c7=%d, c8=%d, c8=%d \n", c1, c2, c3, c4, c5, c6, c7, c8, c9);
@@ -2480,14 +2484,17 @@ void ProcessTask(void *pvParameters){
           clearSenderFaultFlag();
         } 
         if (cm == 'W') {
-          trace("Read: " + newPacket); // record trace event
+          trace("Rd: " + newPacket); // record trace event
           // Water Detector Packet
           water_bottom_detected = newPacket.substring(c1 + 1,c2);
           water_top_detected = newPacket.substring(c2 + 1,c3);
           clearTCFaultFlag () ; // Clear the TC fault flag
         }        
         if (cm == 'H') {
-          trace("Read: " + newPacket); // record trace event
+          trace("Rd: " + newPacket); // record trace event
+        }
+        if (cm == 'P') {
+          trace("Rd: " + newPacket); // record trace event
         }
       }
     }
