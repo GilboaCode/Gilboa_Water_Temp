@@ -1,6 +1,8 @@
 // Receiver -- v1.4.02
 //  * Added reception of Sender one-wire power up (P).
-//  * Changed Telegram Trace text of "Send" to "Snd" and "Read" to "Rd" to reduce line lenght.
+//  * Changed Telegram Trace text of "Send" to "Snd" and "Read" to "Rd" to reduce line length.
+//  * Added the ability to have arguments in the Telegram command.
+//  * Added the ability to send an announcement to a specific chat ID. The command is /announcement <chat_id> <message>.
 
 // Receiver -- v1.4.01
 //  * Added cause of Sender wake up to the D command coming from the Sender
@@ -222,7 +224,8 @@ String password = "";
 String Active_Bot_Token = BOT_TOKEN; // Default to the main bot token, can be changed to the debug bot token if the debug mode pin is shorted to ground 
 WiFiClientSecure secured_client;
 UniversalTelegramBot bot(Active_Bot_Token, secured_client);
-
+String announcement_String_pending = ""; // Non null string to indicate if an announcement is pending to be sent
+String announcement_chat_id = ""; // Chat ID for the announcement command, can be set to a specific chat ID to send announcements to a specific chat
 
 
 // Gmail SMTP Server Settings
@@ -413,6 +416,15 @@ void getDSTOffset(int year, int month, int day) {
     return ;
 }
 
+//Announcement function to send an announcement message to the configured chat ID
+void announcement(String (annc_String)){
+  if (announcement_chat_id != "") {
+    Serial.println("Sending announcement to chat ID: " + announcement_chat_id);
+    bot.sendMessage(announcement_chat_id, annc_String, "");
+  }
+}
+
+// Trace function to log messages with timestamp
 void trace(String (info_String)){
   if (trace_enable_flag == true){
     timeClient.update();
@@ -465,6 +477,21 @@ void saveGraphLimits() {
   prefs.putFloat("minY", graphMinY);
   prefs.putFloat("maxY", graphMaxY);
   prefs.end();
+}
+
+// === NVS: Telegram Announcement Chat_ID ===
+void loadAnnouncementChatId() {
+  prefs.begin("announcement", true);
+  announcement_chat_id = prefs.getString("chat_id", "");
+  prefs.end();
+  Serial.print("Loaded announcement chat ID: "); Serial.println(announcement_chat_id);
+}
+
+void saveAnnouncementChatId() {
+  prefs.begin("announcement", false);
+  prefs.putString("chat_id", announcement_chat_id);
+  prefs.end();
+  Serial.print("Saved announcement chat ID: "); Serial.println(announcement_chat_id);
 }
 
 // === NVS: Load/Save Email Config ===
@@ -2166,11 +2193,40 @@ void performOTA()
   }
 }
 
+// Announcement command - set/clear announcement messaging for the Telegram bot.
+void command_announcement(String chat_id, String text) {
+  // Split string into command and arguments
+  String announcementMessage = "";
+  String command = text;
+  String arguments = "";
+  int spaceIndex = text.indexOf(',');
+  if (spaceIndex != -1) {
+    command = text.substring(0, spaceIndex);
+    arguments = text.substring(spaceIndex + 1);
+  }
+  if (arguments.length() > 0) {
+    if (arguments == "on") {
+      announcement_chat_id = chat_id; 
+      announcementMessage = "Announcements are turned on for chat_ID: " ;
+      announcementMessage += chat_id;
+    } 
+  }else {
+    announcement_chat_id = ""; // Clear the announcement chat ID
+    announcementMessage = "Announcements are turned off.";
+
+  }
+  bot.sendMessage(chat_id, announcementMessage, "");
+  saveAnnouncementChatId(); // Save to NVS
+}
+
 // Telegram Bot - Handle incoming messages
 void handleNewMessages(int numNewMessages)
 {
   for (int i = 0; i < numNewMessages; i++)
   {
+    // text is the whole message, including the command and any arguments
+    // chat_id is the unique identifier for the chat where the message was sent
+    // Command is the first word of the message, and arguments are any additional words after the command
     String chat_id = bot.messages[i].chat_id;
     String text = bot.messages[i].text;
 
@@ -2182,25 +2238,37 @@ void handleNewMessages(int numNewMessages)
     runningText += chat_id;
     Serial.println(runningText);
 
-    if (text == "/start" || text == "/help" || text == "?") command_help (chat_id,text);
-    if (text == "/status") command_status(chat_id,text);
-    if (text == "/rom") command_rom(chat_id,text);
-    if (text == "/ota") command_ota(chat_id,text);
-    if (text == "/disp_on") command_display_on (chat_id,text);
-    if (text == "/debug_on") command_debug_on (chat_id,text);
-    if (text == "/debug_off") command_debug_off (chat_id,text);        
-    if (text == "/_trace") command_trace (chat_id,text);
-    if (text == "/_trace_on") command_trace_on (chat_id,text);
-    if (text == "/_trace_off") command_trace_off (chat_id,text);    
-    if (text == "/Sender_OTA_On") command_Sender_OTA_On (chat_id,text);
-    if (text == "/Sender_OTA_Off") command_Sender_OTA_Off (chat_id,text);
-    if (text == "/WDT_on") command_WDT_on (chat_id,text);
-    if (text == "/WDT_off") command_WDT_off (chat_id,text);
-    if (text == "/_UPDATE") command_update(chat_id,text);
-    if (text == "/_RESET") command_reset(chat_id,text);
-    if (text == "/_NETWORK") command_network(chat_id,text);
-    if (text == "/_HISTORY") command_history(chat_id,text);
-    if (text == "/superhelp") command_superhelp(chat_id,text);
+    // Split string into command and arguments
+    String command = text;
+    String arguments = "";
+    int spaceIndex = text.indexOf(',');
+    if (spaceIndex != -1) {
+      command = text.substring(0, spaceIndex);
+      arguments = text.substring(spaceIndex + 1);
+    }
+    Serial.printf("Command: %s, Arguments: %s\n", command.c_str(), arguments.c_str());
+
+    // Handle commands
+    if (command == "/start" || command == "/help" || command == "?") command_help (chat_id,text);
+    if (command == "/status") command_status(chat_id,text);
+    if (command == "/rom") command_rom(chat_id,text);
+    if (command == "/ota") command_ota(chat_id,text);
+    if (command == "/disp_on") command_display_on (chat_id,text);
+    if (command == "/debug_on") command_debug_on (chat_id,text);
+    if (command == "/debug_off") command_debug_off (chat_id,text);        
+    if (command == "/_trace") command_trace (chat_id,text);
+    if (command == "/_trace_on") command_trace_on (chat_id,text);
+    if (command == "/_trace_off") command_trace_off (chat_id,text);    
+    if (command == "/Sender_OTA_On") command_Sender_OTA_On (chat_id,text);
+    if (command == "/Sender_OTA_Off") command_Sender_OTA_Off (chat_id,text);
+    if (command == "/WDT_on") command_WDT_on (chat_id,text);
+    if (command == "/WDT_off") command_WDT_off (chat_id,text);
+    if (command == "/_UPDATE") command_update(chat_id,text);
+    if (command == "/_RESET") command_reset(chat_id,text);
+    if (command == "/_NETWORK") command_network(chat_id,text);
+    if (command == "/_HISTORY") command_history(chat_id,text);
+    if (command == "/superhelp") command_superhelp(chat_id,text);
+    if (command == "/_annc") command_announcement(chat_id,text);
   }
 }
 
@@ -2459,8 +2527,14 @@ void ProcessTask(void *pvParameters){
           bool tempOLED = newPacket.substring(c5 + 1, c6).toInt() ;
           bool tempDebug = newPacket.substring(c6 + 1,c7).toInt() ;
           Sender_temp_farenheit = newPacket.substring(c7 + 1,c8) ;
-          SenderWakeUpCause = newPacket.substring(c8 +1).toInt() != 0;
-
+          //SenderWakeUpCause = newPacket.substring(c8 +1).toInt() != 0;
+          SenderWakeUpCause = newPacket.substring(c8 +1).toInt();
+          if (SenderWakeUpCause == 0){
+            Serial.print("Sender Wake-up Cause: ");
+            Serial.println(SenderWakeUpCause);
+            Serial.println(newPacket);
+            announcement_String_pending = newPacket;
+          }
 
           if (tempSleep == aux_sleep_minutes &&
               tempOLED == OLED_flag_from_receiver &&
@@ -3077,6 +3151,7 @@ xTaskCreatePinnedToCore(
   loadFailVariables(); // Load failed communication flags
   loadDSTMode(); // Load DST Mode
   loadLast30PacketTimes(); // Load the last packet times from NVS
+  loadAnnouncementChatId(); // Load the announcement chat ID from NVS
   resetVariablesFlag = true; // Force sending operator vars on first send
 
   updateOLED();   // Update the OLED display with initial information
@@ -3153,6 +3228,14 @@ void loop() {
 
   //Handle Telegram messages
   checkTelegram();
+  if (announcement_String_pending.length() > 0){
+    if(announcement_chat_id.length() > 0) {
+      String bot_String = "Announcement from Receiver: \n" + announcement_String_pending;
+      bot.sendMessage(announcement_chat_id,bot_String, "");
+      Serial.println( bot_String);
+    }
+    announcement_String_pending = "";
+  }
 
   // Update running timer every 30 seconds to track how long it's been since the last packet was received
   if (millis() - minCounter > 30000) {

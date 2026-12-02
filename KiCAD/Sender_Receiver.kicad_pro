@@ -447,6 +447,7 @@
       "pin_to_pin": "warning",
       "power_pin_not_driven": "error",
       "same_local_global_label": "warning",
+      "same_local_global_power": "warning",
       "similar_label_and_power": "warning",
       "similar_labels": "warning",
       "similar_power": "warning",
@@ -494,7 +495,7 @@
     "meta": {
       "version": 5
     },
-    "net_colors": null,
+    "net_colors": {},
     "netclass_assignments": {
       "Net-(Q2-D)": [
         "Switched 3v3"
@@ -502,16 +503,10 @@
       "Net-(Q2-S)": [
         "3v3"
       ],
-      "Net-(SW2A-A)": [
-        "3v3"
-      ],
       "Net-(U2-SLPZ)": [
         "Switched 3v3"
       ],
       "unconnected-(JP1-A-Pad1)": [
-        "3v3"
-      ],
-      "unconnected-(SW1A-B-Pad2)": [
         "3v3"
       ],
       "unconnected-(SW2A-A-Pad1)": [
