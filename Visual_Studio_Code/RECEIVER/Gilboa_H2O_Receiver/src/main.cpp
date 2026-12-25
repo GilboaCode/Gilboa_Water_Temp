@@ -1,3 +1,11 @@
+// Receiver -- v1.4.04
+//  * Added handler of the "F" command (One-Wire Failure) in the Telegram bot.
+//  * Changed the watchdog timer for the Sender to 120 minutes instead of 60 minutes.
+//  * Changed the watchdog timer for the Sender thermocouple failure to 120 minutes instead of 60 minutes.
+
+// Receiver -- v1.4.03
+//  * Added /annc command to /superhelp
+
 // Receiver -- v1.4.02
 //  * Added reception of Sender one-wire power up (P).
 //  * Changed Telegram Trace text of "Send" to "Snd" and "Read" to "Rd" to reduce line length.
@@ -161,7 +169,7 @@
 // • All temperatures show correctly (including Air Temp)
 // • Perfect working temperature vs depth graph
 
-#define receiver_version "v1.4.02"
+#define receiver_version "v1.4.04"
 
 #include <RadioLib.h>
 #include <SPI.h>
@@ -344,7 +352,7 @@ unsigned long previousDataPacketTime = 0.0; // Previous measuredtime between "D"
 unsigned long runningDataPacketTimer = 0; // Active running timer for "D" packets from the Sender in minutes
 static bool senderFailedFlag = false; // Flag to indicate if the Sender has failed to send a "D" packet within the timeout period
 bool watchdogEnableFlag = false; // Flag to indicate if the watchdog is enabled by the operator via Telegram bot command
-static bool senderThermocoupleFailFlag; // Flag to indicate no t/c data in 60 min.
+static bool senderThermocoupleFailFlag; // Flag to indicate no t/c data in 120 min.
 
 // Flag to send variables even on no change (startup)
 bool resetVariablesFlag = false;
@@ -1717,7 +1725,7 @@ void command_help (String chat_id, String text){
   bot.sendMessage(chat_id,runningText,"");
 }
 
-// /help or /start command - show available commands
+// /superhelp command - show available commands
 void command_superhelp (String chat_id, String text){
   String runningText  = "Commands:";
   runningText += "\n";
@@ -1754,6 +1762,8 @@ void command_superhelp (String chat_id, String text){
   runningText += " /_NETWORK  - Receiver Network Information";
   runningText += "\n";
   runningText += " /_HISTORY  - Receiver History Information";
+  runningText += "\n";
+  runningText += " /_annc      - Real time announcement";
   runningText += "\n";
   runningText += " /help      - Available commands";
   runningText += "\n";
@@ -2267,8 +2277,8 @@ void handleNewMessages(int numNewMessages)
     if (command == "/_RESET") command_reset(chat_id,text);
     if (command == "/_NETWORK") command_network(chat_id,text);
     if (command == "/_HISTORY") command_history(chat_id,text);
-    if (command == "/superhelp") command_superhelp(chat_id,text);
     if (command == "/_annc") command_announcement(chat_id,text);
+    if (command == "/superhelp") command_superhelp(chat_id,text);
   }
 }
 
@@ -2334,8 +2344,8 @@ void setSenderFaultFlag(){
   saveFailVariables (); //Save in NVS
   // Set at t/c values to "N/A"
   for (int i = 0; i < 14; i++) temperatures[i] =0 ;
-   Serial.println("Sender has failed to send any data for more than 60 minutes");
-  String alertDetails = " \n-- The Sender has failed to send ANY data for more than 60 minutes -- \n";
+  Serial.println("Sender has failed to send any data for more than 120 minutes");
+  String alertDetails = " \n-- The Sender has failed to send ANY data for more than 120 minutes -- \n";
   sendEmailAlert("- Sender Failure Alert -", alertDetails);
 }
 
@@ -2347,14 +2357,14 @@ void clearTCFaultFlag(){
   }
 }
         
-// Set thermocouple fault flag
+// Set thermocouple fault flag (Sender has failed to send thermocouple data for more than 120 minutes)
 void setTCFaultFlag (){
     senderThermocoupleFailFlag = true;
     saveFailVariables() ;  //Save in NVS
     // Set at t/c values to "N/A"
     for (int i = 0; i < 14; i++) temperatures[i] =0 ;
-    Serial.println("Sender has failed to send thermocouple data for more than 60 minutes");
-    String alertDetails = "\n -- The Sender has failed to send TEMPERATURE data for more than 60 minutes -- \n";
+    Serial.println("Sender has failed to send thermocouple data for more than 120 minutes");
+    String alertDetails = "\n -- The Sender has failed to send TEMPERATURE data for more than 120 minutes -- \n";
     sendEmailAlert("- Temperature Failure Alert -", alertDetails);
 }
 
@@ -2468,7 +2478,7 @@ void ProcessTask(void *pvParameters){
       // T = Temperature packet, D = Data packet, C = Complete packet
       String command= newPacket.substring (0,1);
       char cm= command.charAt(0);
-      if (cm=='T' || cm=='D' || cm == 'W' || cm == 'H'|| cm == 'P') {
+      if (cm=='T' || cm=='D' || cm == 'W' || cm == 'H'|| cm == 'P'|| cm == 'F') {
         int c1 = newPacket.indexOf(',');
         int c2 = newPacket.indexOf(',', c1 + 1);
         int c3 = newPacket.indexOf(',', c2 + 1);
@@ -2557,17 +2567,20 @@ void ProcessTask(void *pvParameters){
           runningDataPacketTimer = 0; // Reset running timer on new packet
           clearSenderFaultFlag();
         } 
-        if (cm == 'W') {
+        if (cm == 'W') {    // Sender water detector status
           trace("Rd: " + newPacket); // record trace event
           // Water Detector Packet
           water_bottom_detected = newPacket.substring(c1 + 1,c2);
           water_top_detected = newPacket.substring(c2 + 1,c3);
           clearTCFaultFlag () ; // Clear the TC fault flag
         }        
-        if (cm == 'H') {
+        if (cm == 'H') {    // Sender OTA state (Sender OTA pin, OTA flag from Receiver)
           trace("Rd: " + newPacket); // record trace event
         }
-        if (cm == 'P') {
+        if (cm == 'P') {    // Sender has turned on the One-Wire power
+          trace("Rd: " + newPacket); // record trace event
+        }
+        if (cm == 'F') {    // Sender One-Wire setup has failed
           trace("Rd: " + newPacket); // record trace event
         }
       }
@@ -3251,15 +3264,15 @@ void loop() {
     //trace("reading temp every 10 m");
   }
 
-  // Test if Sender has failed to send data for more than 60 minutes
+  // Test if Sender has failed to send data for more than 120 minutes
   //    senderFailedFlag (NVS) is used to only send failed message once, reset by receiving "D" packet again
   if (watchdogEnableFlag == true){
     // Handle loss of all LORA comms
-    if (runningDataPacketTimer > 60  && senderFailedFlag == false) {
+    if (runningDataPacketTimer > 120  && senderFailedFlag == false) {
       setSenderFaultFlag();
     }
     // Handle loss of just thermocouples
-    if (runningTimer > 60 && senderThermocoupleFailFlag == false){
+    if (runningTimer > 120 && senderThermocoupleFailFlag == false){
       setTCFaultFlag (); // Set the flag, show t/c values as "N/A" and send alert to addresses on list
     }
   }

@@ -1,3 +1,6 @@
+// Sender - v1.4.03
+//  * Added handling of the "F" command (One-Wire Failure) sode to send failure info the receiver.
+
 // Sender - v1.4.02
 //  * Added "P" packet to indicate start of 1-wire setup, sent before powering up the 1-wire board. 
 //  This allows the Receiver to know that the Sender is attempting to set up the 1-wire board.
@@ -87,7 +90,7 @@
 // ONLY enter sleep AFTER all readings have been sent
 //
 
-#define sender_version "v1.4.02"
+#define sender_version "v1.4.03"
 
 #include <RadioLib.h>
 #include <SPI.h>
@@ -117,6 +120,8 @@ WebServer server(80);
 #define LORA_BUSY 13
 #define LORA_DIO1 14
 #define LORA_FREQ 915.0f
+
+int retryCount = 0; // Retry count for sending a packet
 
 // Number of 1-wire sensors
 #define NUMBER_1WIRE_TEMPERATURE_SENSORS 14 ; Number of Temperature probes
@@ -227,7 +232,7 @@ void saveOperatorVars() {
 void ds2484_power_on() {
   pinMode(VEXT_CTRL_PIN, OUTPUT);
   digitalWrite(VEXT_CTRL_PIN, LOW);
-  delay(10);
+  delay(10); 
 }
 
 void ds2484_power_off() {
@@ -313,6 +318,27 @@ void updateOledActiveState() {
   }
 }
 
+// Send a packet with retries if it fails
+// PacketString: The string to be sent as a packet
+// PacketErrorMsg: The error message to be printed if the transmission fails
+// retryCount: The number of times of retry trying to send the packet
+void LoRaCommenSendPacket(String PacketString, String PacketErrorMsg, int retryCount) {
+  int state;
+  retryCount=99;  // Set to 99 if LoRa_fail_flag set to true on entry
+  if (LORA_fail_flag == false){
+    for (retryCount = 0; retryCount<3; retryCount++) {
+      state = LoRa.transmit(PacketString);
+      if (state == RADIOLIB_ERR_NONE) {
+        Serial.println(PacketString);
+        return; // Exit the function if transmission is successful
+      } else {
+        delay(100); // Short delay before retrying
+      }
+    }
+    Serial.print(PacketErrorMsg); Serial.printf(" (error: %d)\n", state);
+  }
+}
+
 void sendDataPacket(){
   batteryV = readBatteryVoltage();    // Read battery voltage
   // Read CPU temperature
@@ -328,37 +354,43 @@ void sendDataPacket(){
     sendPacket += "/" + String(resetMethod);
   }
   sendPacket.toUpperCase();
-  if (LORA_fail_flag == false){
-    int state = LoRa.transmit(sendPacket);
-    if (state == RADIOLIB_ERR_NONE) {
-      Serial.println(sendPacket);
-    } else {
-      Serial.printf("TX failed on Data packet (error: %d)\n", state);
-    }
-  }
-}
-
-// Send "C" packet so the Receiver can send it's variables
-void sendCpacket() {
-  String sendPacket =  "C"; // Complete packet indicator;
-  int state = LoRa.transmit(sendPacket);
-  if (state == RADIOLIB_ERR_NONE) {
-  Serial.println(sendPacket);
-  } else {
-  Serial.printf("TX failed on C packet (error: %d)\n", state);
-  }
-  delay(delayBetweenPackets); // Short delay between packets
+  LoRaCommenSendPacket(sendPacket, "TX failed on Data packet", retryCount); // Send the "D" command
 }
 
 // Send "P" packet so the Receiver can send it's variables
 void sendPpacket() {
   String sendPacket =  "P"; // Complete packet indicator;
-  int state = LoRa.transmit(sendPacket);
-  if (state == RADIOLIB_ERR_NONE) {
-  Serial.println(sendPacket);
-  } else {
-  Serial.printf("TX failed on P packet (error: %d)\n", state);
-  }
+  LoRaCommenSendPacket(sendPacket, "TX failed on P packet", retryCount); // Send the "P" command
+  delay(delayBetweenPackets); // Short delay between packets
+}
+
+// Send "OWF" packet designating that the One Wire has failed
+void sendOWFPacket() {
+  String sendPacket =  "F"; // One-Wire Failure packet indicator;
+  LoRaCommenSendPacket(sendPacket, "TX failed on OWF packet", retryCount); // Send the "OWF" command
+  delay(delayBetweenPackets); // Short delay between packets
+}
+
+// Send "W" packet to indicate the state of the water detectors
+void sendWpacket() {
+  String sendPacket = "W," + String(water_bottom_detected) + "," + String(water_top_detected) ;
+  sendPacket.toUpperCase();
+  LoRaCommenSendPacket(sendPacket, "TX failed on W packet", retryCount); // Send the "W" command
+  delay(delayBetweenPackets); // Short delay between packets
+}
+
+// Send "H" packet to indicate the state of the hardware inputs
+void sendHpacket() {
+  String sendPacket = "H," + String(digitalRead(OTA_State_PIN)) + "," + String(OTA_flag_from_receiver);
+  sendPacket.toUpperCase();
+  LoRaCommenSendPacket(sendPacket, "TX failed on H packet", retryCount); // Send the "H" command
+  delay(delayBetweenPackets); // Short delay between packets
+}
+
+// Send "C" packet so the Receiver can send it's variables
+void sendCpacket() {
+  String sendPacket =  "C"; // Complete packet indicator;
+  LoRaCommenSendPacket(sendPacket, "TX failed on C packet", retryCount); // Send the "C" command
   delay(delayBetweenPackets); // Short delay between packets
 }
 
@@ -419,19 +451,19 @@ void readAndTransmitAllProbes() {
 
   // Read the water detector (only one DS2413)
   if (hasDS2413) {
-  uint8_t pioLogic;
-  if (readDS2413PIO(ds2413Rom, pioLogic)) {
-    // Assuming low = water detected (conductive path pulls to ground)
-    // PIOA (bit 4) = top sensor, PIOB (bit 6) = bottom sensor
-    water_top_detected    = (pioLogic & 0x10) ? "N" : "Y";  // bit 4
-    water_bottom_detected = (pioLogic & 0x40) ? "N" : "Y";  // bit 6
-    Serial.printf("DS2413 detected - Water Bottom: %s, Water Top: %s\n", 
-                  water_bottom_detected.c_str(), water_top_detected.c_str());
-  } else {
-    water_top_detected    = "ERR";
-    water_bottom_detected = "ERR";
-    Serial.println("DS2413 read failed");
-  }
+    uint8_t pioLogic;
+    if (readDS2413PIO(ds2413Rom, pioLogic)) {
+      // Assuming low = water detected (conductive path pulls to ground)
+      // PIOA (bit 4) = top sensor, PIOB (bit 6) = bottom sensor
+      water_top_detected    = (pioLogic & 0x10) ? "N" : "Y";  // bit 4
+      water_bottom_detected = (pioLogic & 0x40) ? "N" : "Y";  // bit 6
+      Serial.printf("DS2413 detected - Water Bottom: %s, Water Top: %s\n", 
+                    water_bottom_detected.c_str(), water_top_detected.c_str());
+    } else {
+      water_top_detected    = "ERR";
+      water_bottom_detected = "ERR";
+      Serial.println("DS2413 read failed");
+    }
   } else {
     water_top_detected    = "N/A";
     water_bottom_detected = "N/A";
@@ -440,30 +472,10 @@ void readAndTransmitAllProbes() {
   delay(delayBetweenPackets); // Short delay between packets
 
   // Send the Water detect flags
-  sendPacket = "W," + String(water_bottom_detected) + "," + String(water_top_detected) ;
-  sendPacket.toUpperCase();
-  if (LORA_fail_flag == false){
-    int state = LoRa.transmit(sendPacket);
-    if (state == RADIOLIB_ERR_NONE) {
-      Serial.println(sendPacket);
-    } else {
-      Serial.printf("TX failed on Water Detect packet (error: %d)\n", state);
-    }
-  }
-
-  delay(delayBetweenPackets); // Short delay between packets
+  sendWpacket(); // Send "W" packet to indicate water detection states
 
   // Send the Hardware input states
-  sendPacket = "H," + String(digitalRead(OTA_State_PIN)) + "," + String(OTA_flag_from_receiver);
-  sendPacket.toUpperCase();
-  if (LORA_fail_flag == false){
-    int state = LoRa.transmit(sendPacket);
-    if (state == RADIOLIB_ERR_NONE) {
-      Serial.println(sendPacket);
-    } else {
-      Serial.printf("TX failed on Hardware Input packet (error: %d)\n", state);
-    }
-  }
+  sendHpacket(); // Send "H" packet to indicate hardware input states
 
   // Send packet to denote all readings sent  
   sendCpacket(); // Send "C" packet to indicate all readings sent
@@ -472,8 +484,8 @@ void readAndTransmitAllProbes() {
   Serial.println(">>> ALL READINGS SENT - READY FOR SLEEP <<<");
 }
 
-  // Listen and wait a set time for a "V,aux,oled,debug,OTA" packet from receiver
-  void receiveVariablesFromReceiver() {
+// Listen and wait a set time for a "V,aux,oled,debug,OTA" packet from receiver
+void receiveVariablesFromReceiver() {
   unsigned long startWait = millis();
   while (millis() - startWait < MAX_WAIT_MS) {
     String rxPacket;
@@ -655,19 +667,25 @@ if (!WiFi.softAP(ssid, password)) {
 
 // Initialize the 1-Wire board and check for connected devices, count and identify them.
 void one_wire_setup() {
-  sendPpacket(); // Send "P" packet to indicate start of 1-wire setup
   one_wire_fail_flag = false; // Reset the fail flag before attempting setup
   ds2484_power_on();
 
-  Wire.begin(17, 18);
-  Wire.setClock(100000);
+//  Wire.begin(17, 18);
+//  Wire.setClock(100000);
   Wire1.begin(41, 42);
   delay(10);
-  if (!ds248x.begin(&Wire1, DS248X_ADDRESS)) {
-    Serial.println("DS2484 init failed!");
+
+  bool ok = false;
+  for (int i = 0; i < 3 && !ok; i++) {
+    ok = ds248x.begin(&Wire1, DS248X_ADDRESS);
+    if (!ok) delay(100);
+  }   
+  if (!ok) {
+    Serial.println("DS2484 init failed after 3 attempts!");
     one_wire_fail_flag = true; // Set the fail flag to indicate that the 1-wire setup failed
     return;
   }
+
   Wire1.setClock(400000);
 // Count the number of devices on the 1-wire bus and identify them. Store the ROMs of the sensors in the roms array and count them in
   deviceCount = 0;
@@ -818,9 +836,13 @@ void loop() {
     }
     delay (2000);  // Wait 2 seconds before turning on power to the 1-wire board
     Serial.println ("Turning on power to 1-wire board...\n");
+    sendPpacket(); // Send "P" packet to indicate start of 1-wire setup
 
     if (one_wire_setup_complete == false) { 
       one_wire_setup(); // Initialize the 1-wire board and check for connected devices
+      if (one_wire_fail_flag == true) {
+        sendOWFPacket();
+      }
       one_wire_setup_complete = true;
     }
     delay(10);
